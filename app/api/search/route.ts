@@ -1,13 +1,3 @@
 import {NextRequest,NextResponse} from 'next/server'
-import {decodePage,searchVkDirect} from '../../../lib/vk-direct'
-import {screenPhotoResult} from '../../../lib/feed-screen'
-
-export async function GET(req:NextRequest){
- const q=(req.nextUrl.searchParams.get('q')||'').trim()
- if(!q)return NextResponse.json({error:'Recherche vide.'},{status:400})
- const page=decodePage(req.nextUrl.searchParams.get('cursor'))
- try{
-  const result=await searchVkDirect(q,'image',page)
-  return NextResponse.json(screenPhotoResult(result,q),{headers:{'Cache-Control':'no-store'}})
- }catch(e){return NextResponse.json({error:e instanceof Error?e.message:'Recherche VK indisponible'},{status:502})}
-}
+import {searchMedia} from '../../../lib/federated'
+export async function GET(req:NextRequest){const q=(req.nextUrl.searchParams.get('q')||'').trim().slice(0,180);if(!q)return NextResponse.json({error:'Recherche vide'},{status:400});try{return NextResponse.json(await searchMedia(q,'image',req.nextUrl.searchParams.get('cursor')))}catch{return NextResponse.json({error:'Sources momentanément indisponibles'},{status:502})}}
