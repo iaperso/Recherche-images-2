@@ -1,3 +1,4 @@
 import {NextRequest,NextResponse} from 'next/server'
 import {searchMedia} from '../../../lib/federated'
-export async function GET(req:NextRequest){const kind=req.nextUrl.searchParams.get('kind')==='video'?'video':'image';try{return NextResponse.json(await searchMedia('nature',kind,null,true))}catch{return NextResponse.json({error:'Sources momentanément indisponibles'},{status:502})}}
+const terms=['nature','music','art','travel','cinema','science','sports','dance','animation','photography','culture','documentary']
+export async function GET(req:NextRequest){const kind=req.nextUrl.searchParams.get('kind')==='video'?'video':'image';const batch=Math.max(0,Math.floor(Number(req.nextUrl.searchParams.get('batch'))||0));const cursor=req.nextUrl.searchParams.get('cursor');try{return NextResponse.json(await searchMedia(terms[batch%terms.length],kind,cursor,true))}catch{return NextResponse.json({error:'Sources momentanément indisponibles'},{status:502})}}
