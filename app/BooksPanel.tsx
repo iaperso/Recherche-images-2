@@ -1,8 +1,26 @@
 'use client'
-import {useEffect,useRef,useState} from 'react'
+import {useEffect,useMemo,useRef,useState} from 'react'
 type Book={key:string;title:string;authors:string[];cover:string|null;source:string;rights:string;kind:'bd'|'livre';files:{format:'PDF'|'EPUB'|'CBZ';url:string;label?:string}[];referenceUrl?:string;readUrl?:string;volumes?:number|null;genres?:string[];status?:string|null;titles?:string[]}
+type Category='all'|'bd'|'manga'|'comics'|'livre'
+function categoryOf(b:Book):Exclude<Category,'all'>{
+ if(b.kind==='livre')return 'livre'
+ const tags=(b.genres||[]).join(' ')
+ if(/\b(manga|mangas|manhwa|manhua)\b/i.test(tags))return 'manga'
+ if(/\b(comic|comics|superhero|super-héros)\b/i.test(tags))return 'comics'
+ return 'bd'
+}
+const collator=new Intl.Collator('fr',{numeric:true,sensitivity:'base'})
 export default function BooksPanel({query}:{query:string}){
  const[books,setBooks]=useState<Book[]>([]);const[kind,setKind]=useState('vk');const[vkStatus,setVkStatus]=useState('checking');const[error,setError]=useState('');const[loading,setLoading]=useState(false);const[next,setNext]=useState(false);const[partial,setPartial]=useState(false);const[selected,setSelected]=useState<Book|null>(null);const[paused,setPaused]=useState(false)
+ const[category,setCategory]=useState<Category>('all')
+ const[sort,setSort]=useState('recent')
+ const[density,setDensity]=useState('large')
+ const visible=useMemo(()=>{
+  const items=books.filter(b=>category==='all'||categoryOf(b)===category)
+  if(sort==='title')items.sort((a,b)=>collator.compare(a.title,b.title))
+  if(sort==='author')items.sort((a,b)=>collator.compare(a.authors[0]||'\uffff',b.authors[0]||'\uffff')||collator.compare(a.title,b.title))
+  return items
+ },[books,category,sort])
  type Lane='bnr'|'public'|'vk'
  const dialog=useRef<HTMLDialogElement|null>(null);const sentinel=useRef<HTMLDivElement|null>(null);const inFlight=useRef(false);const seq=useRef(0);const controller=useRef<AbortController|null>(null)
  const pages=useRef(new Map<Lane,number>());const failures=useRef(new Map<Lane,number>());const partials=useRef(new Map<Lane,boolean>());const emptyRounds=useRef(0)
@@ -46,16 +64,24 @@ export default function BooksPanel({query}:{query:string}){
  },[next,loading,selected,query,kind,paused])
  useEffect(()=>{const el=dialog.current;if(selected&&el&&!el.open)el.showModal();else if(!selected&&el?.open)el.close()},[selected]);
  return <section className="booksWrap">
- <div className="booksHead"><div><strong>BOOK</strong><small>{kind==='vk'?'BD VK · fichiers directs':'Livres et BD · accès disponibles'}</small></div><div className="bookFilters"><select aria-label="Type de publication" value={kind} onChange={e=>setKind(e.target.value)}><option value="vk">BD VK</option><option value="bd">BD</option><option value="livre">Livres</option><option value="all">BD + Livres</option></select></div></div>
- {kind==='vk'&&vkStatus==='no-direct-files'&&<p className="booksNotice">Aucun lien direct de BD VK disponible et vérifié. Les discussions et références seules ne sont pas affichées.</p>}
+ <div className="bookLibraryHeader">
+  <div className="bookLibraryEyebrow"><span className="bookLibraryMark"/> BOOK <span className="bookLibraryDivider"/> BIBLIOTHÈQUE</div>
+  <div className="bookLibraryTitle"><div><h1>À lire</h1><p>{kind==='vk'?'Catalogue VK':'Catalogues de lecture libre'} · {query.trim()?'Recherche : '+query.trim():'Explorer les albums'}</p></div><span className="bookLibraryCount">{books.length}<small>documents</small></span></div>
+  <div className="bookSourceSwitch" role="group" aria-label="Source des livres">{[{id:'vk',label:'VK'},{id:'bd',label:'BD libres'},{id:'all',label:'Tous les livres'}].map(item=><button type="button" key={item.id} aria-pressed={kind===item.id} onClick={()=>{setCategory('all');setKind(item.id)}}>{item.label}</button>)}</div>
+ </div>
+ <div className="bookLibraryToolbar">
+ <div className="bookCategoryChips" role="group" aria-label="Catégorie">{([['all','Tout'],['bd','BD'],['manga','Mangas'],['comics','Comics'],['livre','Livres']] as [Category,string][]).filter(([id])=>id!=='livre'||kind==='all').map(([id,label])=><button key={id} type="button" aria-pressed={category===id} onClick={()=>setCategory(id)}>{label}</button>)}</div>
+ <div className="bookViewControls"><label><span>Trier</span><select aria-label="Tri des albums" value={sort} onChange={e=>setSort(e.target.value)}><option value="recent">Ordre des résultats</option><option value="title">Titre / tome A–Z</option><option value="author">Auteur A–Z</option></select></label><div className="bookDensity" role="group" aria-label="Taille des couvertures"><button type="button" aria-label="Grandes couvertures" aria-pressed={density==='large'} onClick={()=>setDensity('large')}><svg viewBox="0 0 20 20" fill="none" stroke="currentColor"><rect x="2" y="2" width="7" height="7" rx="1"/><rect x="11" y="2" width="7" height="7" rx="1"/><rect x="2" y="11" width="7" height="7" rx="1"/><rect x="11" y="11" width="7" height="7" rx="1"/></svg></button><button type="button" aria-label="Galerie compacte" aria-pressed={density==='compact'} onClick={()=>setDensity('compact')}><svg viewBox="0 0 20 20" fill="currentColor">{Array.from({length:9},(_,i)=><rect key={i} x={2+i%3*6} y={2+Math.floor(i/3)*6} width="4" height="4" rx=".7"/>)}</svg></button></div></div>
+ </div>
+ <div className="bookResultLine" aria-live="polite">{loading?'Recherche en cours…':visible.length+' résultat'+(visible.length===1?'':'s')}{category!=='all'&&' · parmi les documents chargés'}</div>
  {partial&&<p className="booksNotice">Certains catalogues sont temporairement indisponibles.</p>}
  {error&&<p className="error">{error} <button className="booksMore" onClick={()=>void load(true)}>Réessayer</button></p>}
- <div className="bookGrid coverGrid">{books.map(b=><article className="bookTile" key={b.key}><button type="button" className="bookCoverButton" onClick={()=>{if(b.files.length===1){window.open(b.files[0].url,'_blank','noopener,noreferrer')}else setSelected(b)}} aria-label={b.title+(b.authors.length?' — '+b.authors.join(', '):'')}>
+ <div className={"bookGrid coverGrid bookLibraryGrid "+density}>{visible.map(b=><article className="bookTile" key={b.key}><button type="button" className="bookCoverButton" onClick={()=>{if(b.files.length===1){window.open(b.files[0].url,'_blank','noopener,noreferrer')}else setSelected(b)}} aria-label={b.title+(b.authors.length?' — '+b.authors.join(', '):'')}>
  <Cover book={b}/>
- <div className="bookOverlay"><strong>{b.title}</strong>{b.authors.length>0&&<span>{b.authors.join(', ')}</span>}</div>
+ 
  <div className="bookFormats" aria-hidden="true">{[...new Set(b.files.map(f=>f.format))].map(format=><span key={format}>{format}</span>)}</div>
- </button></article>)}</div>
- {(next||loading)&&<div ref={sentinel} className={'booksSentinel'+(loading?' loading':'')} role="status" aria-live="polite">{loading&&<><span/><small>Chargement…</small></>}{!loading&&next&&paused&&<button className="booksMore" onClick={()=>{emptyRounds.current=0;setPaused(false);void load()}}>Plus de résultats</button>}</div>}{!loading&&!error&&!books.length&&!next&&<p className="booksEmpty">Aucune BD ou livre avec un fichier direct trouvé.</p>}
+ </button><div className="bookLibraryCaption"><strong title={b.title}>{b.title}</strong><span>{b.authors.join(', ')||b.source}</span></div></article>)}</div>
+ {(next||loading)&&<div ref={sentinel} className={'booksSentinel'+(loading?' loading':'')} role="status" aria-live="polite">{loading&&<><span/><small>Chargement…</small></>}{!loading&&next&&paused&&<button className="booksMore" onClick={()=>{emptyRounds.current=0;setPaused(false);void load()}}>Plus de résultats</button>}</div>}{loading&&!books.length&&<div className={"bookGrid coverGrid bookLibraryGrid "+density} aria-hidden="true">{Array.from({length:6},(_,i)=><div className="bookSkeleton" key={i}><div/><span/><span/></div>)}</div>}{!loading&&!error&&!visible.length&&!next&&<div className="bookLibraryEmpty"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M24 12C18 8 10 8 5 10v27c6-2 13-1 19 3 6-4 13-5 19-3V10c-5-2-13-2-19 2Zm0 0v28"/></svg><h2>{kind==='vk'&&vkStatus==='no-direct-files'?'Catalogue VK non connecté':'Aucun album trouvé'}</h2><p>{kind==='vk'&&vkStatus==='no-direct-files'?'Aucun fichier direct disponible actuellement. Tu peux explorer les autres catalogues sans quitter BOOK.':'Essaie une autre recherche ou une autre catégorie.'}</p>{kind==='vk'&&<button type="button" onClick={()=>{setCategory('all');setKind('bd')}}>Explorer les BD libres</button>}{category!=='all'&&<button type="button" onClick={()=>setCategory('all')}>Toutes les catégories</button>}</div>}
  <dialog ref={dialog} className="bookDialog" onClose={()=>setSelected(null)} onClick={e=>{if(e.target===e.currentTarget)setSelected(null)}} aria-labelledby="bookDialogTitle">
  {selected&&<div className="bookDialogContent"><button className="bookDialogClose" type="button" aria-label="Fermer" onClick={()=>setSelected(null)}>×</button><div className="bookDialogCover"><Cover book={selected}/></div><h2 id="bookDialogTitle">{selected.title}</h2>{selected.authors.length>0&&<p>{selected.authors.join(', ')}</p>}{selected.volumes!=null&&<p>{selected.volumes} {(selected.key.startsWith('vkomic:')||selected.key.startsWith('local-vkomic:'))?'documents indexés':selected.source==='Catalogue VK public'?'fichiers disponibles':'tomes dans l’ancien catalogue'}</p>}{selected.genres?.length? <p>{selected.genres.join(" · ")}</p>:null}<div className="bookActions">{selected.files.map(f=><a className="fileAction" key={f.url} href={f.url} target="_blank" rel="noopener noreferrer">{f.label?`${f.label} (${f.format})`:`Ouvrir ${f.format}`} ↗</a>)}</div><details><summary>Source et droits</summary><p>{selected.source}</p><p>{selected.rights}</p></details></div>}
  </dialog>
