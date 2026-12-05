@@ -59,4 +59,42 @@ export default function BooksPanel({query}:{query:string}){
  </dialog>
  </section>
 }
-function Cover({book}:{book:Book}){const[failed,setFailed]=useState(false);useEffect(()=>setFailed(false),[book.cover]);return <>{book.cover&&!failed?<img className="bookCoverImage" src={book.cover} alt="" loading="lazy" decoding="async" onError={()=>setFailed(true)}/>:<div className="bookCoverFallback" aria-hidden="true"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M24 12C18 8 10 8 5 10v27c6-2 13-1 19 3 6-4 13-5 19-3V10c-5-2-13-2-19 2Zm0 0v28"/></svg><span>{book.kind==='bd'?'BD':'LIVRE'}</span></div>}</>}
+// Enrich only visible reference cards, using the existing bibliographic endpoint.
+// A single queue avoids bursts to Open Library; no new persistent storage.
+const coverCache=new Map<string,Promise<string|null>>()
+let coverQueue=Promise.resolve()
+let coverPending=0
+function lookupCover(title:string):Promise<string|null>{
+ const key=title.trim().toLowerCase()
+ const cached=coverCache.get(key);if(cached)return cached
+ if(coverPending>=12)return Promise.resolve(null)
+ coverPending++
+ const job=coverQueue.then(async()=>{
+  try{
+   const r=await fetch('/api/books/meta?'+new URLSearchParams({title}),{signal:AbortSignal.timeout(7000)})
+   if(!r.ok)return null
+   const d=await r.json();const url=d.meta?.coverUrl
+   return typeof url==='string'&&/^https:\/\/covers\.openlibrary\.org\/b\/id\/\d+-[MLS]\.jpg(?:\?default=false)?$/.test(url)?url:null
+  }catch{return null}
+  finally{coverPending--;await new Promise<void>(resolve=>setTimeout(resolve,1000))}
+ })
+ coverQueue=job.then(()=>{},()=>{})
+ if(coverCache.size>=128){const oldest=coverCache.keys().next().value;if(oldest)coverCache.delete(oldest)}
+ coverCache.set(key,job)
+ return job
+}
+function Cover({book}:{book:Book}){
+ const[failed,setFailed]=useState(false);const[extra,setExtra]=useState<string|null>(null);const placeholder=useRef<HTMLDivElement|null>(null)
+ useEffect(()=>{setFailed(false);setExtra(null)},[book.key,book.cover])
+ useEffect(()=>{
+  if(book.cover&&!failed||extra||!book.key.startsWith('historical:')&&!book.key.startsWith('vk:'))return
+  const el=placeholder.current;if(!el)return;let active=true
+  const io=new IntersectionObserver(entries=>{
+   if(!entries.some(e=>e.isIntersecting))return
+   io.disconnect();void lookupCover(book.title).then(url=>{if(active&&url){setExtra(url);setFailed(false)}})
+  })
+  io.observe(el);return()=>{active=false;io.disconnect()}
+ },[book.key,book.title,book.cover,failed,extra])
+ const url=extra||book.cover
+ return <>{url&&!failed?<img className="bookCoverImage" src={url} alt="" loading="lazy" decoding="async" onError={()=>setFailed(true)}/>:<div ref={placeholder} className="bookCoverFallback" aria-hidden="true"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M24 12C18 8 10 8 5 10v27c6-2 13-1 19 3 6-4 13-5 19-3V10c-5-2-13-2-19 2Zm0 0v28"/></svg><span>{book.kind==='bd'?'BD':'LIVRE'}</span></div>}</>
+}
