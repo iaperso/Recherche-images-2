@@ -76,3 +76,13 @@ test('Published Vkomic index: no credentials, no private links, empty state',()=
  assert.ok(!JSON.stringify(d).includes('test-secret'))
  assert.ok(!JSON.stringify(d).includes('example.invalid'))
 })
+
+
+import {parsePublicTopics} from '../lib/vk-public-board.ts'
+test('Public board: extract only named discussions of the selected community',()=>{
+ const topics=parsePublicTopics('<a href="/topic-203785966_123"><strong>Série &amp; albums</strong></a><a href="/topic-203785966_123">Duplicate</a><a href="https://example.invalid/topic-203785966_456">External</a><a href="/topic-999_456">Other group</a>')
+ assert.equal(topics.length,1)
+ assert.equal(topics[0].title,'Série & albums')
+ assert.equal(topics[0].referenceUrl,'https://vk.ru/topic-203785966_123')
+ assert.deepEqual(topics[0].files,[])
+})
