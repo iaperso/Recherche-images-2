@@ -26,7 +26,7 @@ async function comics(q:string,page:number):Promise<{books:Book[];more:boolean}>
 }
 
 
-function xmlText(s:string){return s.replace(/<[^>]+>/g,' ').replace(/&amp;/g,'&').replace(/&apos;/g,"'").replace(/&quot;/g,'"').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/\s+/g,' ').trim()}
+function xmlText(s:string){return s.replace(/<[^>]+>/g,' ').replace(/&amp;/g,'&').replace(/&apos;/g,"'").replace(/&quot;/g,'"').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&rsquo;/g,'’').replace(/&lsquo;/g,'‘').replace(/&ndash;/g,'–').replace(/&mdash;/g,'—').replace(/&nbsp;/g,' ').replace(/&#(x[0-9a-f]+|[0-9]+);/gi,(all,v)=>{const n=v[0].toLowerCase()==='x'?parseInt(v.slice(1),16):Number(v);return n>0&&n<=0x10ffff?String.fromCodePoint(n):all}).replace(/\s+/g,' ').trim()}
 function dc(s:string,name:string){return [...s.matchAll(new RegExp('<dc:'+name+'(?:\\s[^>]*)?>([\\s\\S]*?)</dc:'+name+'>','gi'))].map(m=>xmlText(m[1]))}
 async function gallica(q:string,page:number,kind:string):Promise<{books:Book[];more:boolean}>{
  const words=q.normalize('NFKC').match(/[\p{L}\p{N}]+/gu)?.slice(0,8).join(' ')||'';
@@ -50,7 +50,7 @@ async function bnr(q:string,page:number,kind:string):Promise<{books:Book[];more:
  const books:Book[]=blocks.flatMap((m,i)=>{const s=m[1];const title=xmlText(s.match(/<h[12]\b[^>]*>([\s\S]*?)<\/h[12]>/i)?.[1]||'');if(!title)return[];const isBd=/bande-dessinee|bande dessinée/i.test(s);if(kind==='bd'&&!isBd||kind==='livre'&&isBd)return[];
  const files:Book['files']=[];for(const match of s.matchAll(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)){try{const u=new URL(xmlText(match[1]),base);if(u.origin!==base)continue;const path=decodeURIComponent(u.pathname+' '+u.search);const label=xmlText(match[2]);const format=/\.epub(?:$|[&?#])/i.test(path)?'EPUB':/\.pdf(?:$|[&?#])/i.test(path)?'PDF':null;if(!format||!/^epub$|^pdf$/i.test(label)||files.some(f=>f.format===format))continue;files.push({format,url:u.href})}catch{}}
  if(!files.length)return[];const cover=s.match(/<img\b[^>]*src=["']([^"']+)["']/i)?.[1];let image:string|null=null;try{const u=new URL(cover||'',base);if(u.origin===base&&cover)image=u.href}catch{}
- return[{key:'bnr:'+files[0].url,title,authors:[],cover:image,source:'Bibliothèque numérique romande',rights:'Téléchargement libre pour usage non commercial selon la BNR',kind:isBd?'bd':'livre',files}]
+ const parts=title.match(/^(.+?)\s+[–—]\s+(.+)$/);return[{key:'bnr:'+files[0].url,title:parts?parts[2]:title,authors:parts?[parts[1]]:[],cover:image,source:'Bibliothèque numérique romande',rights:'Téléchargement libre pour usage non commercial selon la BNR',kind:isBd?'bd':'livre',files}]
  });return{books,more:blocks.length>0&&/next page-numbers|nav-next|rel=["']next/i.test(html)}
 }
 
