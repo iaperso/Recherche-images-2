@@ -10,10 +10,17 @@ export async function GET(req:NextRequest){
  const kind=['bd','livre','all'].includes(requestedKind)?requestedKind:'bd'
  const view=req.nextUrl.searchParams.get('view')==='catalogue'?'catalogue':'direct'
  const source=req.nextUrl.searchParams.get('source')||'all'
- if(['bnr','public','vk'].includes(source)){
+ if(source==='vk'){
+  const group=process.env.VK_BOOKS_PUBLIC_GROUP_ID?.trim()||''
+  const token=process.env.VK_BOOKS_ACCESS_TOKEN?.trim()||''
+  if(!/^[1-9]\d{0,14}$/.test(group)||!token)return NextResponse.json({books:[],nextPage:null,partial:false,vkStatus:'not-configured'},{headers:{'Cache-Control':'private, no-store'}})
+  const result=await searchVkBooks(q,page,kind,view)
+  return NextResponse.json({...result,vkStatus:result.partial?'partial':'connected'},{headers:{'Cache-Control':'private, no-store'}})
+ }
+ if(['bnr','public','references'].includes(source)){
   try{
-   const result=source==='vk'?await searchVkBooks(q,page,kind,view):view==='catalogue'?source==='bnr'?{books:[],nextPage:null,partial:false}:await searchReferences(q,page,kind):await searchBooks(q,page,kind,source==='bnr'?'bnr':'public')
-   return NextResponse.json(result,{headers:{'Cache-Control':source==='vk'||result.partial?'private, no-store':'public, max-age=60, s-maxage=300, stale-while-revalidate=600'}})
+   const result=source==='references'?await searchReferences(q,page,kind):view==='catalogue'?source==='bnr'?{books:[],nextPage:null,partial:false}:await searchReferences(q,page,kind):await searchBooks(q,page,kind,source==='bnr'?'bnr':'public')
+   return NextResponse.json(result,{headers:{'Cache-Control':result.partial?'private, no-store':'public, max-age=60, s-maxage=300, stale-while-revalidate=600'}})
   }catch{return NextResponse.json({error:'Catalogue indisponible'},{status:502})}
  }
  const [base,vk]=await Promise.allSettled([view==='catalogue'?searchReferences(q,page,kind):searchBooks(q,page,kind),searchVkBooks(q,page,kind,view)])
