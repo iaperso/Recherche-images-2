@@ -24,4 +24,23 @@ async function comics(q:string,page:number):Promise<{books:Book[];more:boolean}>
  }));
  return{books:results.flatMap(r=>r.status==='fulfilled'&&r.value?[r.value]:[]),more:page*16<Number(d.response.numFound||0)}
 }
-export async function searchBooks(q:string,page:number,kind:string){const jobs:Promise<{books:Book[];more:boolean}>[]=[gutenberg(q,page,kind)];if(kind!=='livre')jobs.push(comics(q,page));const res=await Promise.allSettled(jobs);if(!res.some(r=>r.status==='fulfilled'))throw Error('Catalogues indisponibles');const good=res.flatMap(r=>r.status==='fulfilled'?[r.value]:[]);return{books:good.flatMap(x=>x.books),nextPage:good.some(x=>x.more)&&page<100?page+1:null,partial:res.some(x=>x.status==='rejected')}}
+
+async function directFile(file:Book['files'][number]):Promise<boolean>{
+ try{
+ let url=new URL(file.url);
+ for(let i=0;i<4;i++){
+ if(url.protocol!=='https:'||url.username||url.password||!(/^(?:[a-z0-9-]+\.)*archive\.org$/i.test(url.hostname)||['www.gutenberg.org','gutenberg.org'].includes(url.hostname)))return false;
+ const r=await fetch(url.href,{method:'HEAD',redirect:'manual',signal:AbortSignal.timeout(3500),next:{revalidate:1800}});
+ if(r.status>=300&&r.status<400){const location=r.headers.get('location');if(!location)return false;url=new URL(location,url);continue}
+ if(!r.ok)return false;
+ const mime=(r.headers.get('content-type')||'').split(';')[0].trim().toLowerCase();
+ return file.format==='PDF'?mime==='application/pdf':mime==='application/epub+zip';
+ }return false;
+ }catch{return false}
+}
+async function verified(books:Book[]):Promise<Book[]>{
+ const results=await Promise.all(books.map(async b=>{const checks=await Promise.all(b.files.map(directFile));return {...b,files:b.files.filter((_,i)=>checks[i])}}));
+ return results.filter(b=>b.files.length>0)
+}
+
+export async function searchBooks(q:string,page:number,kind:string){const jobs:Promise<{books:Book[];more:boolean}>[]=[gutenberg(q,page,kind)];if(kind!=='livre')jobs.push(comics(q,page));const res=await Promise.allSettled(jobs);if(!res.some(r=>r.status==='fulfilled'))throw Error('Catalogues indisponibles');const good=res.flatMap(r=>r.status==='fulfilled'?[r.value]:[]);return{books:await verified(good.flatMap(x=>x.books)),nextPage:good.some(x=>x.more)&&page<100?page+1:null,partial:res.some(x=>x.status==='rejected')}}
