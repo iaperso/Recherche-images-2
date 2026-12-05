@@ -21,6 +21,22 @@ export function parsePublicTopics(html:string):Topic[]{
  }
  return [...seen.values()]
 }
+// Only literal HTTPS URLs to PDFs on VK's public CDN. Never infer opaque IDs.
+export function findPublicPdfUrls(html:string):string[]{
+ const urls=new Set<string>()
+ const cleaned=html.replace(/\\\//g,'/').replace(/\\u002[fF]/g,'/').replace(/&amp;/g,'&')
+ for(const match of cleaned.matchAll(/https:\/\/(?:[a-z0-9-]+\.)*vkuserphoto\.ru\/[^\s"'<>\\]+?\.pdf(?:\?[^\s"'<>\\]*)?(?=[\s"'<>\\]|$)/gi)){
+  try{const u=new URL(match[0]);if(u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&/^(?:[a-z0-9-]+\.)*vkuserphoto\.ru$/i.test(u.hostname)&&/\.pdf$/i.test(u.pathname)&&!u.search&&!u.hash)urls.add(u.href)}catch{}
+  if(urls.size>=100)break
+ }
+ return [...urls]
+}
+async function checkPdf(url:string){
+ try{
+  const r=await fetch(url,{method:'HEAD',redirect:'manual',signal:AbortSignal.timeout(3500),cache:'no-store'})
+  return{status:r.status,pdf:r.ok&&(r.headers.get('content-type')||'').split(';')[0].trim().toLowerCase()==='application/pdf'}
+ }catch{return{status:0,pdf:false}}
+}
 async function read(url:string){
  try{
   const r=await fetch(url,{headers:{Accept:'text/html','User-Agent':'VisualSearch2 (public discussion index)'},redirect:'manual',signal:AbortSignal.timeout(7000),next:{revalidate:1800}})
@@ -28,7 +44,8 @@ async function read(url:string){
   if(!r.headers.get('content-type')?.includes('text/html'))return{topics:[] as Topic[],status:r.status}
   const reader=r.body.getReader(),decoder=new TextDecoder();let size=0,html=''
   try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>3_000_000){await reader.cancel();return{topics:[] as Topic[],status:r.status}}html+=decoder.decode(value,{stream:true})}html+=decoder.decode()}finally{reader.releaseLock()}
-  return{topics:parsePublicTopics(html),status:r.status,diagnostic:{bytes:size,documentMarkers:(html.match(/(?:vkuserphoto\.ru|\bdoc-\d+_\d+|\.pdf\b|\.cbz\b)/gi)||[]).length,topicMarkers:(html.match(/topic-203785966_\d+/gi)||[]).length}}
+  const pdfs=findPublicPdfUrls(html);const verified=await Promise.all(pdfs.slice(0,4).map(checkPdf));
+  return{topics:parsePublicTopics(html),status:r.status,diagnostic:{bytes:size,pdfNames:(html.match(/\.pdf\b/gi)||[]).length,directPdfUrls:pdfs.length,verifiedPdfChecks:verified,documentMarkers:(html.match(/(?:vkuserphoto\.ru|\bdoc-\d+_\d+|\.pdf\b|\.cbz\b)/gi)||[]).length,topicMarkers:(html.match(/topic-203785966_\d+/gi)||[]).length}}
  }catch{return{topics:[] as Topic[],status:0}}
 }
 export async function searchPublicVk(q:string,page:number){
