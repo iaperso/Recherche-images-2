@@ -9,7 +9,7 @@ export async function GET(req:NextRequest){
  const q=(req.nextUrl.searchParams.get('q')||'').trim().slice(0,180)
  const page=Math.max(1,Math.min(100,Math.floor(Number(req.nextUrl.searchParams.get('page'))||1)))
  const requestedKind=req.nextUrl.searchParams.get('kind')||'bd'
- const kind=['bd','livre','all'].includes(requestedKind)?requestedKind:'bd'
+ const kind=['bd','livre','all','manga','comics'].includes(requestedKind)?requestedKind:'bd'
  const view=req.nextUrl.searchParams.get('view')==='catalogue'?'catalogue':'direct'
  const source=req.nextUrl.searchParams.get('source')||'all'
  if(source==='vk'&&view==='direct'){
