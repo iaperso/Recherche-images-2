@@ -1,9 +1,9 @@
 'use client'
 import {useEffect,useRef,useState} from 'react'
-type Book={key:string;title:string;authors:string[];cover:string|null;source:string;rights:string;kind:'bd'|'livre';files:{format:'PDF'|'EPUB'|'CBZ';url:string;label?:string}[];referenceUrl?:string;volumes?:number|null;genres?:string[];status?:string|null}
+type Book={key:string;title:string;authors:string[];cover:string|null;source:string;rights:string;kind:'bd'|'livre';files:{format:'PDF'|'EPUB'|'CBZ';url:string;label?:string}[];referenceUrl?:string;readUrl?:string;volumes?:number|null;genres?:string[];status?:string|null}
 export default function BooksPanel({query}:{query:string}){
- const[books,setBooks]=useState<Book[]>([]);const[kind,setKind]=useState('bd');const[view,setView]=useState('direct');const[error,setError]=useState('');const[loading,setLoading]=useState(false);const[next,setNext]=useState(false);const[partial,setPartial]=useState(false);const[selected,setSelected]=useState<Book|null>(null);const[paused,setPaused]=useState(false)
- type Lane='bnr'|'public'|'vk'
+ const[books,setBooks]=useState<Book[]>([]);const[kind,setKind]=useState('vk');const[vkStatus,setVkStatus]=useState('checking');const[detailState,setDetailState]=useState('');const[error,setError]=useState('');const[loading,setLoading]=useState(false);const[next,setNext]=useState(false);const[partial,setPartial]=useState(false);const[selected,setSelected]=useState<Book|null>(null);const[paused,setPaused]=useState(false)
+ type Lane='bnr'|'public'|'vk'|'references'
  const dialog=useRef<HTMLDialogElement|null>(null);const sentinel=useRef<HTMLDivElement|null>(null);const inFlight=useRef(false);const seq=useRef(0);const controller=useRef<AbortController|null>(null)
  const pages=useRef(new Map<Lane,number>());const failures=useRef(new Map<Lane,number>());const partials=useRef(new Map<Lane,boolean>());const emptyRounds=useRef(0)
  async function load(retry=false){
@@ -14,10 +14,11 @@ export default function BooksPanel({query}:{query:string}){
   setLoading(true);setError('');let received=0
   await Promise.all(queue.map(async([source,page])=>{
    try{
-    const r=await fetch('/api/books?'+new URLSearchParams({q:query.trim(),kind,view,source,page:String(page)}),{signal:c.signal})
+    const r=await fetch('/api/books?'+new URLSearchParams({q:query.trim(),kind:kind==='vk'?'bd':kind,view:source==='vk'||source==='references'?'catalogue':'direct',source,page:String(page)}),{signal:c.signal})
     const d=await r.json();if(!r.ok)throw Error(d.error||'Catalogue indisponible')
     if(c.signal.aborted||seq.current!==id)return
-    const items:Book[]=(Array.isArray(d.books)?d.books:[]).filter((b:Book)=>b.files?.length||(view==='catalogue'&&b.referenceUrl))
+    if(source==='vk')setVkStatus(d.vkStatus||'partial')
+    const items:Book[]=(Array.isArray(d.books)?d.books:[]).filter((b:Book)=>b.files?.length||b.referenceUrl)
     received+=items.length
     setBooks(prev=>[...new Map([...prev,...items].map(b=>[b.key,b])).values()])
     failures.current.delete(source);partials.current.set(source,!!d.partial)
@@ -32,30 +33,38 @@ export default function BooksPanel({query}:{query:string}){
   setPaused(emptyRounds.current>=3)
  }
  useEffect(()=>{
-  setSelected(null);seq.current++;controller.current?.abort();inFlight.current=false;setBooks([]);setNext(false);setPartial(false);setError('');setPaused(false);setLoading(true)
-  pages.current=new Map<Lane,number>(view==='direct'?[['bnr',1],['public',1],['vk',1]]:[['public',1],['vk',1]])
+  setSelected(null);setVkStatus('checking');seq.current++;controller.current?.abort();inFlight.current=false;setBooks([]);setNext(false);setPartial(false);setError('');setPaused(false);setLoading(true)
+  pages.current=new Map<Lane,number>(kind==='vk'?[['vk',1]]:[['bnr',1],['public',1],['references',1]])
   failures.current.clear();partials.current.clear();emptyRounds.current=0
   const t=setTimeout(()=>void load(),300)
   return()=>{clearTimeout(t);seq.current++;controller.current?.abort();inFlight.current=false}
- },[query,kind,view])
+ },[query,kind])
  useEffect(()=>{
   const el=sentinel.current;if(!el||!next||loading||selected||paused)return
   const observer=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)&&!inFlight.current)void load()},{rootMargin:'650px 0px'})
   observer.observe(el);return()=>observer.disconnect()
- },[next,loading,selected,query,kind,view,paused])
+ },[next,loading,selected,query,kind,paused])
+ useEffect(()=>{
+  setDetailState('')
+  if(!selected?.key.startsWith('vk:')||selected.files.length)return
+  const key=selected.key;const c=new AbortController();setDetailState('Chargement des tomes…')
+  void fetch('/api/books/detail?'+new URLSearchParams({key}),{signal:c.signal}).then(async r=>{if(!r.ok)throw Error('Tomes indisponibles');const d=await r.json();if(c.signal.aborted)return;const files=Array.isArray(d.files)?d.files:[];setSelected(prev=>prev?.key===key?{...prev,files,volumes:files.length}:prev);setDetailState(d.partial?'Certains documents sont indisponibles.':files.length?'':'Aucun fichier autorisé et vérifié trouvé.')}).catch(()=>{if(!c.signal.aborted)setDetailState('Tomes momentanément indisponibles.')})
+  return()=>c.abort()
+ },[selected?.key])
  useEffect(()=>{const el=dialog.current;if(selected&&el&&!el.open)el.showModal();else if(!selected&&el?.open)el.close()},[selected]);
  return <section className="booksWrap">
- <div className="booksHead"><div><strong>BOOK</strong><small>{view==='direct'?'PDF / EPUB / CBZ · accès direct sans compte':'Références BD · fichiers non vérifiés'}</small></div><div className="bookFilters"><select aria-label="Mode BOOK" value={view} onChange={e=>setView(e.target.value)}><option value="direct">PDF / EPUB / CBZ</option><option value="catalogue">CATALOGUE</option></select><select aria-label="Type de publication" value={kind} onChange={e=>setKind(e.target.value)}><option value="bd">BD</option><option value="livre">Livres</option><option value="all">BD + Livres</option></select></div></div>
+ <div className="booksHead"><div><strong>BOOK</strong><small>{kind==='vk'?'Catalogue VK · séries et tomes':'Livres et BD · accès disponibles'}</small></div><div className="bookFilters"><select aria-label="Type de publication" value={kind} onChange={e=>setKind(e.target.value)}><option value="vk">BD VK</option><option value="bd">BD</option><option value="livre">Livres</option><option value="all">BD + Livres</option></select></div></div>
+ {kind==='vk'&&vkStatus==='not-configured'&&<p className="booksNotice">Le catalogue VK n’est pas encore connecté. Une autorisation VK et une source autorisée doivent être configurées sur le serveur.</p>}
  {partial&&<p className="booksNotice">Certains catalogues sont temporairement indisponibles.</p>}
  {error&&<p className="error">{error} <button className="booksMore" onClick={()=>void load(true)}>Réessayer</button></p>}
  <div className="bookGrid coverGrid">{books.map(b=><article className="bookTile" key={b.key}><button type="button" className="bookCoverButton" onClick={()=>setSelected(b)} aria-label={b.title+(b.authors.length?' — '+b.authors.join(', '):'')}>
  <Cover book={b}/>
  <div className="bookOverlay"><strong>{b.title}</strong>{b.authors.length>0&&<span>{b.authors.join(', ')}</span>}</div>
- <div className="bookFormats" aria-hidden="true">{[...new Set(b.files.map(f=>f.format))].map(format=><span key={format}>{format}</span>)}{!b.files.length&&<span>RÉF.</span>}</div>
+ <div className="bookFormats" aria-hidden="true">{[...new Set(b.files.map(f=>f.format))].map(format=><span key={format}>{format}</span>)}{!b.files.length&&<span>{b.key.startsWith('vk:')?'VK':b.readUrl?'LIRE':'RÉF.'}</span>}</div>
  </button></article>)}</div>
- {(next||loading)&&<div ref={sentinel} className={'booksSentinel'+(loading?' loading':'')} role="status" aria-live="polite">{loading&&<><span/><small>Chargement…</small></>}{!loading&&next&&paused&&<button className="booksMore" onClick={()=>{emptyRounds.current=0;setPaused(false);void load()}}>Plus de résultats</button>}</div>}{!loading&&!error&&!books.length&&!next&&<p className="booksEmpty">{view==='direct'?'Aucun fichier direct trouvé.':'Aucune référence trouvée.'}</p>}
+ {(next||loading)&&<div ref={sentinel} className={'booksSentinel'+(loading?' loading':'')} role="status" aria-live="polite">{loading&&<><span/><small>Chargement…</small></>}{!loading&&next&&paused&&<button className="booksMore" onClick={()=>{emptyRounds.current=0;setPaused(false);void load()}}>Plus de résultats</button>}</div>}{!loading&&!error&&!books.length&&!next&&<p className="booksEmpty">{kind==='vk'&&vkStatus==='not-configured'?'Connexion VK requise.':'Aucun résultat trouvé.'}</p>}
  <dialog ref={dialog} className="bookDialog" onClose={()=>setSelected(null)} onClick={e=>{if(e.target===e.currentTarget)setSelected(null)}} aria-labelledby="bookDialogTitle">
- {selected&&<div className="bookDialogContent"><button className="bookDialogClose" type="button" aria-label="Fermer" onClick={()=>setSelected(null)}>×</button><div className="bookDialogCover"><Cover book={selected}/></div><h2 id="bookDialogTitle">{selected.title}</h2>{selected.authors.length>0&&<p>{selected.authors.join(', ')}</p>}{selected.volumes!=null&&<p>{selected.volumes} {selected.source==='Catalogue VK public'?'fichiers disponibles':'tomes dans l’ancien catalogue'}</p>}{selected.genres?.length? <p>{selected.genres.join(" · ")}</p>:null}<div className="bookActions">{selected.referenceUrl&&<a className="fileAction" href={selected.referenceUrl} target="_blank" rel="noopener noreferrer">Notice bibliographique ↗</a>}{selected.files.map(f=><a className="fileAction" key={f.url} href={f.url} target="_blank" rel="noopener noreferrer">{f.label?`${f.label} (${f.format})`:`Ouvrir ${f.format}`} ↗</a>)}</div><details><summary>Source et droits</summary><p>{selected.source}</p><p>{selected.rights}</p></details></div>}
+ {selected&&<div className="bookDialogContent"><button className="bookDialogClose" type="button" aria-label="Fermer" onClick={()=>setSelected(null)}>×</button><div className="bookDialogCover"><Cover book={selected}/></div><h2 id="bookDialogTitle">{selected.title}</h2>{selected.authors.length>0&&<p>{selected.authors.join(', ')}</p>}{selected.volumes!=null&&<p>{selected.volumes} {selected.source==='Catalogue VK public'?'fichiers disponibles':'tomes dans l’ancien catalogue'}</p>}{selected.genres?.length? <p>{selected.genres.join(" · ")}</p>:null}{detailState&&<p role="status">{detailState}</p>}<div className="bookActions">{selected.readUrl&&<a className="fileAction" href={selected.readUrl} target="_blank" rel="noopener noreferrer">Lire sur la source ↗</a>}{selected.referenceUrl&&<a className="fileAction" href={selected.referenceUrl} target="_blank" rel="noopener noreferrer">{selected.key.startsWith('vk:')?'Discussion VK':'Notice bibliographique'} ↗</a>}{selected.files.map(f=><a className="fileAction" key={f.url} href={f.url} target="_blank" rel="noopener noreferrer">{f.label?`${f.label} (${f.format})`:`Ouvrir ${f.format}`} ↗</a>)}</div><details><summary>Source et droits</summary><p>{selected.source}</p><p>{selected.rights}</p></details></div>}
  </dialog>
  </section>
 }
