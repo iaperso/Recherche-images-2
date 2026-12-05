@@ -25,7 +25,7 @@ export async function GET(req:NextRequest){
   if(published.vkStatus==='published')return NextResponse.json(published,{headers:{'Cache-Control':'public, max-age=60, s-maxage=300, stale-while-revalidate=600'}})
   const group=process.env.VK_BOOKS_PUBLIC_GROUP_ID?.trim()||''
   const token=process.env.VK_BOOKS_ACCESS_TOKEN?.trim()||''
-  if(!/^[1-9]\d{0,14}$/.test(group)||!token)return NextResponse.json({...published,publicHttp:publicBoard.publicHttp},{headers:{'Cache-Control':'private, no-store'}})
+  if(!/^[1-9]\d{0,14}$/.test(group)||!token)return NextResponse.json({...published,publicHttp:publicBoard.publicHttp,diagnostic:publicBoard.diagnostic},{headers:{'Cache-Control':'private, no-store'}})
   const result=await searchVkBooks(q,page,kind,view)
   return NextResponse.json({...result,vkStatus:result.partial?'partial':'connected'},{headers:{'Cache-Control':'private, no-store'}})
  }
