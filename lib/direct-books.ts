@@ -25,11 +25,25 @@ async function comics(q:string,page:number):Promise<{books:Book[];more:boolean}>
  return{books:results.flatMap(r=>r.status==='fulfilled'&&r.value?[r.value]:[]),more:page*16<Number(d.response.numFound||0)}
 }
 
+
+function xmlText(s:string){return s.replace(/<[^>]+>/g,' ').replace(/&amp;/g,'&').replace(/&apos;/g,"'").replace(/&quot;/g,'"').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/\s+/g,' ').trim()}
+function dc(s:string,name:string){return [...s.matchAll(new RegExp('<dc:'+name+'(?:\\s[^>]*)?>([\\s\\S]*?)</dc:'+name+'>','gi'))].map(m=>xmlText(m[1]))}
+async function gallica(q:string,page:number,kind:string):Promise<{books:Book[];more:boolean}>{
+ const words=q.normalize('NFKC').match(/[\p{L}\p{N}]+/gu)?.slice(0,8).join(' ')||'';
+ const u=new URL('https://gallica.bnf.fr/SRU');u.searchParams.set('operation','searchRetrieve');u.searchParams.set('version','1.2');u.searchParams.set('maximumRecords','20');u.searchParams.set('startRecord',String((page-1)*20+1));
+ const clause=kind==='bd'?'(dc.subject all "bandes dessinées" or dc.subject all "histoires en images")':'dc.type all "monographie"';
+ u.searchParams.set('query',clause+' and dc.rights all "public domain"'+(words?' and gallica all "'+words+'"':kind==='livre'?' and dc.formatspecific all "epub"':''));
+ const r=await fetch(u.href,{headers:{Accept:'application/xml'},signal:AbortSignal.timeout(7000),next:{revalidate:1800}});if(!r.ok)throw Error('Gallica unavailable');const xml=await r.text();
+ const total=Number(xml.match(/<(?:\w+:)?numberOfRecords[^>]*>(\d+)</i)?.[1]||0);
+ const records=[...xml.matchAll(/<(?:\w+:)?recordData\b[^>]*>([\s\S]*?)<\/(?:\w+:)?recordData>/gi)];
+ const books:Book[]=records.flatMap(m=>{const s=m[1];const rights=dc(s,'rights');if(!rights.some(x=>/^(?:public domain|domaine public)$/i.test(x)))return[];const id=dc(s,'identifier').map(x=>x.match(/^https?:\/\/gallica\.bnf\.fr\/ark:\/12148\/([a-z0-9]+)$/i)?.[1]).find(Boolean);const title=dc(s,'title')[0];if(!id||!title)return[];const base='https://gallica.bnf.fr/ark:/12148/'+id;const formats=dc(s,'format').join(' ');const files:Book['files']=[{format:'PDF',url:base+'.pdf'}];if(/epub/i.test(formats)||kind==='livre')files.push({format:'EPUB',url:base+'.epub'});return[{key:'bnf:'+id,title,authors:dc(s,'creator'),cover:null,source:'Gallica / Bibliothèque nationale de France',rights:'Domaine public selon Gallica · Source gallica.bnf.fr / BnF · réutilisation selon les conditions de la BnF',kind:kind==='bd'?'bd':'livre',files}]});return{books,more:page*20<total}
+}
+
 async function directFile(file:Book['files'][number]):Promise<boolean>{
  try{
  let url=new URL(file.url);
  for(let i=0;i<4;i++){
- if(url.protocol!=='https:'||url.username||url.password||!(/^(?:[a-z0-9-]+\.)*archive\.org$/i.test(url.hostname)||['www.gutenberg.org','gutenberg.org'].includes(url.hostname)))return false;
+ if(url.protocol!=='https:'||url.username||url.password||!(/^(?:[a-z0-9-]+\.)*archive\.org$/i.test(url.hostname)||['www.gutenberg.org','gutenberg.org','gallica.bnf.fr'].includes(url.hostname)))return false;
  const r=await fetch(url.href,{method:'HEAD',redirect:'manual',signal:AbortSignal.timeout(3500),next:{revalidate:1800}});
  if(r.status>=300&&r.status<400){const location=r.headers.get('location');if(!location)return false;url=new URL(location,url);continue}
  if(!r.ok)return false;
@@ -43,4 +57,4 @@ async function verified(books:Book[]):Promise<Book[]>{
  return results.filter(b=>b.files.length>0)
 }
 
-export async function searchBooks(q:string,page:number,kind:string){const jobs:Promise<{books:Book[];more:boolean}>[]=[gutenberg(q,page,kind)];if(kind!=='livre')jobs.push(comics(q,page));const res=await Promise.allSettled(jobs);if(!res.some(r=>r.status==='fulfilled'))throw Error('Catalogues indisponibles');const good=res.flatMap(r=>r.status==='fulfilled'?[r.value]:[]);return{books:await verified(good.flatMap(x=>x.books)),nextPage:good.some(x=>x.more)&&page<100?page+1:null,partial:res.some(x=>x.status==='rejected')}}
+export async function searchBooks(q:string,page:number,kind:string){const jobs:Promise<{books:Book[];more:boolean}>[]=[gutenberg(q,page,kind),gallica(q,page,kind==='all'?'bd':kind)];if(kind!=='livre')jobs.push(comics(q,page));const res=await Promise.allSettled(jobs);if(!res.some(r=>r.status==='fulfilled'))throw Error('Catalogues indisponibles');const good=res.flatMap(r=>r.status==='fulfilled'?[r.value]:[]);return{books:await verified(good.flatMap(x=>x.books)),nextPage:good.some(x=>x.more)&&page<100?page+1:null,partial:res.some(x=>x.status==='rejected')}}
