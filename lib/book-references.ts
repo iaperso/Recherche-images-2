@@ -211,11 +211,12 @@ type Reference={key:string;title:string;authors:string[];cover:string|null;sourc
 function norm(s:string){return s.normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim().replace(/jodorowski\b/g,'jodorowsky')}
 export async function searchReferences(query:string,page:number,kind:string){
  const q=norm(query)
- const historicalBooks:Reference[]=page===1&&kind!=='livre'&&q?historical.filter(x=>norm(x.title+' '+x.genres.join(' ')).includes(q)).map(x=>({key:'historical:'+x.title,title:x.title,authors:[],cover:null,source:'Ancien catalogue (référence uniquement)',rights:'Notice bibliographique ; aucun fichier numérique vérifié.',kind:'bd',files:[],referenceUrl:'https://openlibrary.org/search?'+new URLSearchParams({q:x.title}),volumes:x.volumes,genres:x.genres,status:x.status})):[]
+ const historicalBooks:Reference[]=page===1&&['bd','all'].includes(kind)&&q?historical.filter(x=>norm(x.title+' '+x.genres.join(' ')).includes(q)).map(x=>({key:'historical:'+x.title,title:x.title,authors:[],cover:null,source:'Ancien catalogue (référence uniquement)',rights:'Notice bibliographique ; aucun fichier numérique vérifié.',kind:'bd',files:[],referenceUrl:'https://openlibrary.org/search?'+new URLSearchParams({q:x.title}),volumes:x.volumes,genres:x.genres,status:x.status})):[]
  try{
   const u=new URL('https://openlibrary.org/search.json')
-  const comicQuery='(subject:comics OR subject:manga OR subject:"bandes dessinées" OR subject:"graphic novels")'
-  const terms=[q? q:kind==='bd'?comicQuery:'(subject:fiction OR subject:literature)', 'language:fre', ...(q&&kind==='bd'?[comicQuery]:[])]
+  const comicQuery=kind==='manga'?'subject:manga':kind==='comics'?'(subject:comics OR subject:"comic books")':'(subject:comics OR subject:manga OR subject:"bandes dessinées" OR subject:"graphic novels")'
+  const visual=['bd','manga','comics'].includes(kind)
+  const terms=[q? q:visual?comicQuery:'(subject:fiction OR subject:literature)', 'language:fre', ...(q&&visual?[comicQuery]:[])]
   u.searchParams.set('q',terms.join(' '));u.searchParams.set('lang','fr');u.searchParams.set('page',String(page));u.searchParams.set('limit','48');u.searchParams.set('fields','key,title,author_name,cover_i,subject,public_scan_b,ebook_access')
   const res=await fetch(u.href,{headers:{Accept:'application/json','User-Agent':'VisualSearch2 (https://github.com/iaperso/Recherche-images-2)'},signal:AbortSignal.timeout(9000),next:{revalidate:1800}})
   if(!res.ok)throw Error('Open Library unavailable')
@@ -223,7 +224,7 @@ export async function searchReferences(query:string,page:number,kind:string){
   const refs:Reference[]=d.docs.flatMap((v:Record<string,any>)=>{
    if(typeof v.title!=='string'||typeof v.key!=='string'||!/^\/works\/OL\d+W$/.test(v.key))return[]
    const subjects=Array.isArray(v.subject)?v.subject.join(' '):''
-   const comic=kind==='bd'||/comics|graphic novels?|bandes dessinées|comic books|manga/i.test(subjects)
+   const comic=visual||/comics|graphic novels?|bandes dessinées|comic books|manga/i.test(subjects)
    if(kind==='livre'&&comic)return[]
    const url='https://openlibrary.org'+v.key
    const readable=v.public_scan_b===true&&v.ebook_access==='public'
