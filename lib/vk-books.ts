@@ -98,3 +98,25 @@ export async function searchVkBooks(q:string,page:number,kind:string,view:string
   return{books,nextPage:page*PAGE_SIZE<matching.length?page+1:null,partial}
  }catch{return{...empty,partial:true}}
 }
+
+export async function getVkBookFiles(key:string){
+ const group=process.env.VK_BOOKS_PUBLIC_GROUP_ID?.trim()||''
+ const token=process.env.VK_BOOKS_ACCESS_TOKEN?.trim()||''
+ const m=/^vk:([1-9]\d{0,14}):([1-9]\d{0,14})$/.exec(key)
+ if(!m||m[1]!==group||!token)return{files:[],partial:true}
+ const signal=AbortSignal.timeout(18000)
+ try{
+  const catalog=await topics(group,token,signal)
+  const topic=catalog.topics.find(t=>t.id===Number(m[2]))
+  if(!topic)return{files:[],partial:catalog.partial}
+  const data=await documents(group,token,topic,signal)
+  const candidates=data.docs.slice(0,30)
+  const files:File[]=[]
+  for(let i=0;i<candidates.length;i+=6){
+   if(signal.aborted)return{files,partial:true}
+   const checks=await Promise.all(candidates.slice(i,i+6).map(d=>verify(d,signal)))
+   files.push(...checks.filter((x):x is File=>x!==null))
+  }
+  return{files,partial:data.partial||data.docs.length>candidates.length||signal.aborted}
+ }catch{return{files:[],partial:true}}
+}
