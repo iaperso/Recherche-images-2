@@ -1,5 +1,17 @@
 import {NextRequest,NextResponse} from 'next/server'
 import {searchBooks} from '../../../lib/direct-books'
 import {searchReferences} from '../../../lib/book-references'
+import {searchVkBooks} from '../../../lib/vk-books'
 export const maxDuration=30
-export async function GET(req:NextRequest){const q=(req.nextUrl.searchParams.get('q')||'').trim().slice(0,180);const page=Math.max(1,Math.min(100,Math.floor(Number(req.nextUrl.searchParams.get('page'))||1)));const kind=req.nextUrl.searchParams.get('kind')||'bd';try{return NextResponse.json(await (req.nextUrl.searchParams.get('view')==='catalogue'?searchReferences(q,page,kind):searchBooks(q,page,kind)))}catch{return NextResponse.json({error:'Catalogues indisponibles'},{status:502})}}
+export async function GET(req:NextRequest){
+ const q=(req.nextUrl.searchParams.get('q')||'').trim().slice(0,180)
+ const page=Math.max(1,Math.min(100,Math.floor(Number(req.nextUrl.searchParams.get('page'))||1)))
+ const requestedKind=req.nextUrl.searchParams.get('kind')||'bd'
+ const kind=['bd','livre','all'].includes(requestedKind)?requestedKind:'bd'
+ const view=req.nextUrl.searchParams.get('view')==='catalogue'?'catalogue':'direct'
+ const [base,vk]=await Promise.allSettled([view==='catalogue'?searchReferences(q,page,kind):searchBooks(q,page,kind),searchVkBooks(q,page,kind,view)])
+ if(base.status==='rejected'&&(vk.status==='rejected'||!vk.value.books.length))return NextResponse.json({error:'Catalogues indisponibles'},{status:502})
+ const a=base.status==='fulfilled'?base.value:null
+ const b=vk.status==='fulfilled'?vk.value:null
+ return NextResponse.json({books:[...(b?.books||[]),...(a?.books||[])],nextPage:page<100&&(a?.nextPage||b?.nextPage)?page+1:null,partial:!a||!b||a.partial||b.partial})
+}
