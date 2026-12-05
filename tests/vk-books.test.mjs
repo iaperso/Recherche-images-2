@@ -86,3 +86,10 @@ test('Public board: extract only named discussions of the selected community',()
  assert.equal(topics[0].referenceUrl,'https://vk.ru/topic-203785966_123')
  assert.deepEqual(topics[0].files,[])
 })
+
+
+import {findPublicPdfUrls} from '../lib/vk-public-board.ts'
+test('PDF detection: literal public CDN URLs only, never infer from filenames',()=>{
+ const html='<a href="https://psv4.vkuserphoto.ru/test/Album.pdf">Album.pdf</a><a href="https://psv4.vkuserphoto.ru/test/Album.pdf">duplicate</a><a href="https://example.invalid/Album.pdf">external</a><a href="https://psv4.vkuserphoto.ru/test/private.pdf?access_key=hidden">restricted</a> autre.pdf'
+ assert.deepEqual(findPublicPdfUrls(html),['https://psv4.vkuserphoto.ru/test/Album.pdf'])
+})
