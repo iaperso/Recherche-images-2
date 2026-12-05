@@ -12,6 +12,13 @@ export async function GET(req:NextRequest){
  const kind=['bd','livre','all'].includes(requestedKind)?requestedKind:'bd'
  const view=req.nextUrl.searchParams.get('view')==='catalogue'?'catalogue':'direct'
  const source=req.nextUrl.searchParams.get('source')||'all'
+ if(source==='vk'&&view==='direct'){
+  const group=process.env.VK_BOOKS_PUBLIC_GROUP_ID?.trim()||''
+  const token=process.env.VK_BOOKS_ACCESS_TOKEN?.trim()||''
+  if(!/^[1-9]\d{0,14}$/.test(group)||!token)return NextResponse.json({books:[],nextPage:null,partial:false,vkStatus:'no-direct-files'},{headers:{'Cache-Control':'private, no-store'}})
+  const result=await searchVkBooks(q,page,kind,'direct')
+  return NextResponse.json({...result,vkStatus:result.partial?'partial':'connected'},{headers:{'Cache-Control':'private, no-store'}})
+ }
  if(source==='vk'){
   const [published,publicBoard]=await Promise.all([searchPublishedCatalog(q,page),searchPublicVk(q,page)])
   if(publicBoard.vkStatus==='public-web')return NextResponse.json(publicBoard,{headers:{'Cache-Control':'public, max-age=60, s-maxage=300'}})
