@@ -1,0 +1,27 @@
+type Obj=Record<string,any>
+type Book={key:string;title:string;authors:string[];cover:string|null;source:string;rights:string;kind:'bd'|'livre';files:{format:'PDF'|'EPUB';url:string}[]}
+async function json(url:string){const r=await fetch(url,{headers:{Accept:'application/json','User-Agent':'VisualSearch2/1.0 (public catalog reader)'},signal:AbortSignal.timeout(6500),next:{revalidate:1800}});if(!r.ok)throw Error('Catalogue unavailable');return r.json()}
+function list(v:any):string[]{return(Array.isArray(v)?v:[v]).filter(x=>typeof x==='string')}
+function license(v:any){return list(v).find(s=>/^https?:\/\/creativecommons\.org\/(?:publicdomain\/(?:mark|zero)\/1\.0|licenses\/(?:by|by-sa|by-nc|by-nc-sa|by-nd|by-nc-nd)\/[1-4]\.0)\/?$/i.test(s))||null}
+function safeGutenberg(v:any){try{const u=new URL(String(v));return u.protocol==='https:'&&['www.gutenberg.org','gutenberg.org'].includes(u.hostname)&&!u.username&&!u.password?u.href:null}catch{return null}}
+function bd(v:any){return /\b(comics?|comic strips?|graphic novels?|bandes? dessinées?|albums? illustrés?)\b/i.test(list(v).join(' '))}
+async function gutenberg(q:string,page:number,kind:string):Promise<{books:Book[];more:boolean}>{
+ const u=new URL('https://gutendex.com/books/');u.searchParams.set('copyright','false');u.searchParams.set('languages','fr');u.searchParams.set('page',String(page));if(q)u.searchParams.set('search',q);if(kind==='bd')u.searchParams.set('topic','comics');
+ const d=await json(u.href);if(!Array.isArray(d.results))throw Error('Invalid catalog');
+ const books:Book[]=d.results.flatMap((x:Obj)=>{if(x.copyright!==false||!Array.isArray(x.authors)||!x.authors.length||x.authors.some((a:Obj)=>!Number.isInteger(a.death_year)||a.death_year>1955))return[];const isBd=bd([...list(x.subjects),...list(x.bookshelves)]);if(kind==='bd'&&!isBd||kind==='livre'&&isBd)return[];const epub=safeGutenberg(x.formats?.['application/epub+zip']);const pdf=safeGutenberg(x.formats?.['application/pdf']);const files:Book['files']=[];if(pdf)files.push({format:'PDF',url:pdf});if(epub)files.push({format:'EPUB',url:epub});if(!files.length)return[];return[{key:'pg:'+x.id,title:String(x.title||''),authors:x.authors.map((a:Obj)=>String(a.name||'')),cover:safeGutenberg(x.formats?.['image/jpeg']),source:'Project Gutenberg',rights:'Domaine public selon le catalogue ; durée de protection locale à vérifier',kind:isBd?'bd':'livre',files}]});return{books,more:!!d.next}
+}
+async function comics(q:string,page:number):Promise<{books:Book[];more:boolean}>{
+ const words=q.normalize('NFKC').match(/[\p{L}\p{N}]+/gu)?.slice(0,8)||[];
+ const u=new URL('https://archive.org/advancedsearch.php');
+ u.searchParams.set('q','mediatype:texts AND collection:comicbooks AND (licenseurl:*creativecommons.org* OR licenseurl:*publicdomain*) AND -access-restricted-item:true'+(words.length?' AND ('+words.map(w=>'"'+w+'"').join(' AND ')+')':''));
+ u.searchParams.set('rows','16');u.searchParams.set('page',String(page));u.searchParams.set('output','json');u.searchParams.append('fl[]','identifier');u.searchParams.append('sort[]','downloads desc');
+ const d=await json(u.href);if(!Array.isArray(d.response?.docs))throw Error('Invalid archive catalog');
+ const results=await Promise.allSettled(d.response.docs.map(async(x:Obj):Promise<Book|null>=>{
+ const id=String(x.identifier||'');if(!/^[a-zA-Z0-9._-]{1,150}$/.test(id))return null;
+ const key=encodeURIComponent(id);const detail=await json('https://archive.org/metadata/'+key);const m=detail.metadata||{};const rights=license(m.licenseurl);if(!rights||m['access-restricted-item']===true||String(m['access-restricted-item']).toLowerCase()==='true'||m['is_dark']||detail.is_dark||!Array.isArray(detail.files))return null;
+ const files:Book['files']=[];for(const format of ['PDF','EPUB'] as const){const f=detail.files.find((f:Obj)=>typeof f.name==='string'&&f.name.toLowerCase().endsWith('.'+format.toLowerCase())&&!f.private&&!f.restricted&&!/encrypted|\bdrm\b/i.test(f.name+' '+f.format)&&Number(f.size)>0);if(f)files.push({format,url:'https://archive.org/download/'+key+'/'+f.name.split('/').map(encodeURIComponent).join('/')})}
+ if(!files.length)return null;return{key:'ia:'+id,title:list(m.title)[0]||id,authors:list(m.creator),cover:'https://archive.org/services/img/'+key,source:'Internet Archive',rights,kind:'bd',files}
+ }));
+ return{books:results.flatMap(r=>r.status==='fulfilled'&&r.value?[r.value]:[]),more:page*16<Number(d.response.numFound||0)}
+}
+export async function searchBooks(q:string,page:number,kind:string){const jobs:Promise<{books:Book[];more:boolean}>[]=[gutenberg(q,page,kind)];if(kind!=='livre')jobs.push(comics(q,page));const res=await Promise.allSettled(jobs);if(!res.some(r=>r.status==='fulfilled'))throw Error('Catalogues indisponibles');const good=res.flatMap(r=>r.status==='fulfilled'?[r.value]:[]);return{books:good.flatMap(x=>x.books),nextPage:good.some(x=>x.more)&&page<100?page+1:null,partial:res.some(x=>x.status==='rejected')}}

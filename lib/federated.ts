@@ -35,7 +35,15 @@ function archiveJob(q:string,prev:string|undefined){return async():Promise<Batch
  return{posts,next:items.length&&n+items.length<Number(d.response.numFound||0)&&n<5000?String(n+30):undefined}
 }}
 
+
+function openverseJob(q:string,prev:string|undefined){return async():Promise<Batch>=>{
+ const n=offset(prev);const u=new URL('https://api.openverse.org/v1/images/');u.searchParams.set('q',q);u.searchParams.set('page_size','20');u.searchParams.set('page',String(Math.floor(n/20)+1));u.searchParams.set('mature','false');u.searchParams.set('license','cc0,pdm,by,by-sa');const d=await json(u.href);if(!Array.isArray(d.results))throw Error('Invalid image catalog');
+ const posts=d.results.flatMap((v:Obj)=>{const src=https(v.url),uri=https(v.foreign_landing_url);if(!src||!uri||v.mature!==false||!['cc0','pdm','by','by-sa'].includes(String(v.license)))return[];return[{uri,cid:'ov:'+String(v.id),text:plain(v.title),createdAt:v.indexed_on||'1970-01-01T00:00:00Z',author:{handle:'catalog:openverse',displayName:plain(v.creator),avatar:null},images:[{thumb:https(v.thumbnail)||src,fullsize:src,alt:plain(v.title),width:v.width,height:v.height}],likeCount:0,repostCount:0}]});
+ return{posts,next:d.results.length&&Math.floor(n/20)+1<Number(d.page_count||0)&&n<5000?String(n+20):undefined}
+}}
+
 export async function searchMedia(q:string,kind:Kind,cursor:string|null,discover=false){const prev=decode(cursor);const jobs:{key:string;run:()=>Promise<Batch>}[]=[];function add(key:string,run:()=>Promise<Batch>){if(prev[key]!=='end')jobs.push({key,run})}
+if(kind==='image'){const k='openverse';add(k,openverseJob(q,prev[k]))}
 if(kind==='video'){const k='archive:prelinger';add(k,archiveJob(q,prev[k]));for(const base of [search,...tubeHosts]){const k='v:'+base;add(k,tubeJob(base,q,prev[k],discover))}}
 for(const host of hosts){const paths=discover?['/api/v1/timelines/public?local=true&only_media=true']:tags(q).map(t=>'/api/v1/timelines/tag/'+encodeURIComponent(t));for(const path of paths){const k=host+path;add(k,socialJob(host,path,prev[k]))}}
 if(!jobs.length)return{posts:[],cursor:null};return gather(jobs,kind,prev)}
