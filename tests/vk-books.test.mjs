@@ -58,3 +58,21 @@ test('VK BOOK: configuration, catalogue, document validation and fallback',async
   assert.deepEqual(await searchVkBooks('',1,'bd','catalogue'),{books:[],nextPage:null,partial:true})
  }finally{globalThis.fetch=originalFetch;setConfig(originalGroup,originalToken)}
 })
+
+
+import {parsePublishedCatalog} from '../lib/vkomic-catalog.ts'
+test('Published Vkomic index: no credentials, no private links, empty state',()=>{
+ assert.equal(parsePublishedCatalog({schemaVersion:1,items:[]}).status,'empty')
+ assert.equal(parsePublishedCatalog({schemaVersion:2,items:[]}).status,'unavailable')
+ const node={type:'series',title:'Série de test',vkGroupId:'123',vkTopicId:'456',children:[{type:'file',title:'Tome 1',extension:'PDF',url:'https://example.invalid/private',vkAccessKey:'test-secret'}]}
+ const d=parsePublishedCatalog({schemaVersion:1,items:[{type:'category',title:'BD',children:[node,node,{...node,vkTopicId:'789',unavailable:true}]}]})
+ assert.equal(d.status,'published')
+ assert.equal(d.entries.length,1)
+ assert.equal(d.entries[0].volumes,1)
+ assert.deepEqual(d.entries[0].titles,['Tome 1'])
+ assert.deepEqual(d.entries[0].genres,['BD'])
+ assert.deepEqual(d.entries[0].files,[])
+ assert.equal(d.entries[0].referenceUrl,'https://vk.ru/topic-123_456')
+ assert.ok(!JSON.stringify(d).includes('test-secret'))
+ assert.ok(!JSON.stringify(d).includes('example.invalid'))
+})
