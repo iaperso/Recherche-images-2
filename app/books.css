@@ -29,3 +29,5 @@
 @media(min-width:1000px){.booksWrap .coverGrid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 
 .booksWrap .booksSentinel{min-height:32px}.booksWrap .booksSentinel.loading{min-height:60px}@media(max-width:480px){.bookCoverButton{border-radius:7px}.bookOverlay{padding:18px 5px 5px;gap:2px}.bookOverlay strong{font-size:10px;-webkit-line-clamp:3}.bookOverlay span{font-size:9px;-webkit-line-clamp:1}.bookFormats{top:4px;right:4px;gap:2px}.bookFormats span{font-size:8px;padding:2px 3px}}
+
+.booksWrap .bookFilters{display:flex;flex-wrap:wrap;gap:6px}.booksWrap .bookFilters select{width:auto;min-width:0;max-width:100%;flex:1;font-size:12px}
