@@ -9,6 +9,13 @@ export async function GET(req:NextRequest){
  const requestedKind=req.nextUrl.searchParams.get('kind')||'bd'
  const kind=['bd','livre','all'].includes(requestedKind)?requestedKind:'bd'
  const view=req.nextUrl.searchParams.get('view')==='catalogue'?'catalogue':'direct'
+ const source=req.nextUrl.searchParams.get('source')||'all'
+ if(['bnr','public','vk'].includes(source)){
+  try{
+   const result=source==='vk'?await searchVkBooks(q,page,kind,view):view==='catalogue'?source==='bnr'?{books:[],nextPage:null,partial:false}:await searchReferences(q,page,kind):await searchBooks(q,page,kind,source==='bnr'?'bnr':'public')
+   return NextResponse.json(result,{headers:{'Cache-Control':source==='vk'||result.partial?'private, no-store':'public, max-age=60, s-maxage=300, stale-while-revalidate=600'}})
+  }catch{return NextResponse.json({error:'Catalogue indisponible'},{status:502})}
+ }
  const [base,vk]=await Promise.allSettled([view==='catalogue'?searchReferences(q,page,kind):searchBooks(q,page,kind),searchVkBooks(q,page,kind,view)])
  if(base.status==='rejected'&&(vk.status==='rejected'||!vk.value.books.length))return NextResponse.json({error:'Catalogues indisponibles'},{status:502})
  const a=base.status==='fulfilled'?base.value:null
