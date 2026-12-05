@@ -207,15 +207,28 @@ const historical=[
     "volumes": 8
   }
 ]
-type Reference={key:string;title:string;authors:string[];cover:string|null;source:string;rights:string;kind:'bd'|'livre';files:never[];referenceUrl:string;volumes?:number|null;genres?:string[];status?:string|null}
+type Reference={key:string;title:string;authors:string[];cover:string|null;source:string;rights:string;kind:'bd'|'livre';files:never[];referenceUrl:string;readUrl?:string;volumes?:number|null;genres?:string[];status?:string|null}
 function norm(s:string){return s.normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim().replace(/jodorowski\b/g,'jodorowsky')}
 export async function searchReferences(query:string,page:number,kind:string){
- const q=norm(query);const historicalBooks:Reference[]=page===1&&kind!=='livre'?historical.filter(x=>!q||norm(x.title+' '+x.genres.join(' ')).includes(q)).map((x,i)=>({key:'historical:'+x.title,title:x.title,authors:[],cover:null,source:'Ancien catalogue Au Phil des Bulles (référence uniquement)',rights:'Notice bibliographique ; aucun fichier numérique vérifié.',kind:'bd',files:[],referenceUrl:'https://openlibrary.org/search?'+new URLSearchParams({q:x.title}),volumes:x.volumes,genres:x.genres,status:x.status})):[];
- if(!q&&kind!=='livre')return{books:historicalBooks,nextPage:null,partial:false};
+ const q=norm(query)
+ const historicalBooks:Reference[]=page===1&&kind!=='livre'&&q?historical.filter(x=>norm(x.title+' '+x.genres.join(' ')).includes(q)).map(x=>({key:'historical:'+x.title,title:x.title,authors:[],cover:null,source:'Ancien catalogue (référence uniquement)',rights:'Notice bibliographique ; aucun fichier numérique vérifié.',kind:'bd',files:[],referenceUrl:'https://openlibrary.org/search?'+new URLSearchParams({q:x.title}),volumes:x.volumes,genres:x.genres,status:x.status})):[]
  try{
- const u=new URL('https://openlibrary.org/search.json');u.searchParams.set('q',(q||'subject:fiction')+' language:fre');u.searchParams.set('lang','fr');u.searchParams.set('page',String(page));u.searchParams.set('limit','24');u.searchParams.set('fields','key,title,author_name,cover_i,subject,first_publish_year');
- const res=await fetch(u.href,{headers:{Accept:'application/json'},signal:AbortSignal.timeout(6000),next:{revalidate:1800}});if(!res.ok)throw Error('Open Library unavailable');const d=await res.json();if(!Array.isArray(d.docs))throw Error('Invalid catalog');
- const refs:Reference[]=d.docs.flatMap((v:Record<string,any>)=>{if(typeof v.title!=='string'||typeof v.key!=='string'||!/^\/works\/OL\d+W$/.test(v.key))return[];const subjects=Array.isArray(v.subject)?v.subject.join(' '):'';const comic=/comics|graphic novels?|bandes dessinées|comic books|manga/i.test(subjects);if(kind==='bd'&&!comic||kind==='livre'&&comic)return[];return[{key:'ol:'+v.key,title:v.title,authors:Array.isArray(v.author_name)?v.author_name.filter((x:unknown)=>typeof x==='string'):[],cover:Number.isInteger(v.cover_i)?'https://covers.openlibrary.org/b/id/'+v.cover_i+'-M.jpg?default=false':null,source:'Open Library',rights:'Notice bibliographique ; aucun PDF ou EPUB direct vérifié.',kind:comic?'bd':'livre',files:[],referenceUrl:'https://openlibrary.org'+v.key}]});
- const seen=new Set<string>();return{books:[...refs,...historicalBooks].filter(b=>{const key=norm(b.title);if(seen.has(key))return false;seen.add(key);return true}),nextPage:page*24<Number(d.numFound||0)&&page<100?page+1:null,partial:false}
+  const u=new URL('https://openlibrary.org/search.json')
+  const comicQuery='(subject:comics OR subject:manga OR subject:"bandes dessinées" OR subject:"graphic novels")'
+  const terms=[q? q:kind==='bd'?comicQuery:'(subject:fiction OR subject:literature)', 'language:fre', ...(q&&kind==='bd'?[comicQuery]:[])]
+  u.searchParams.set('q',terms.join(' '));u.searchParams.set('lang','fr');u.searchParams.set('page',String(page));u.searchParams.set('limit','48');u.searchParams.set('fields','key,title,author_name,cover_i,subject,public_scan_b,ebook_access')
+  const res=await fetch(u.href,{headers:{Accept:'application/json','User-Agent':'VisualSearch2 (https://github.com/iaperso/Recherche-images-2)'},signal:AbortSignal.timeout(9000),next:{revalidate:1800}})
+  if(!res.ok)throw Error('Open Library unavailable')
+  const d=await res.json();if(!Array.isArray(d.docs))throw Error('Invalid catalog')
+  const refs:Reference[]=d.docs.flatMap((v:Record<string,any>)=>{
+   if(typeof v.title!=='string'||typeof v.key!=='string'||!/^\/works\/OL\d+W$/.test(v.key))return[]
+   const subjects=Array.isArray(v.subject)?v.subject.join(' '):''
+   const comic=kind==='bd'||/comics|graphic novels?|bandes dessinées|comic books|manga/i.test(subjects)
+   if(kind==='livre'&&comic)return[]
+   const url='https://openlibrary.org'+v.key
+   const readable=v.public_scan_b===true&&v.ebook_access==='public'
+   return[{key:'ol:'+v.key,title:v.title,authors:Array.isArray(v.author_name)?v.author_name.filter((x:unknown)=>typeof x==='string'):[],cover:Number.isInteger(v.cover_i)?'https://covers.openlibrary.org/b/id/'+v.cover_i+'-M.jpg?default=false':null,source:'Open Library',rights:readable?'Lecture publique signalée par Open Library ; disponibilité à confirmer sur la source.':'Notice bibliographique ; aucun fichier direct vérifié.',kind:comic?'bd':'livre',files:[],referenceUrl:url,...(readable?{readUrl:url}:{})}]
+  })
+  const seen=new Set<string>();return{books:[...refs,...historicalBooks].filter(b=>{const key=norm(b.title)+'|'+norm(b.authors[0]||'');if(seen.has(key))return false;seen.add(key);return true}),nextPage:page*48<Number(d.numFound||0)&&page<100?page+1:null,partial:false}
  }catch{return{books:historicalBooks,nextPage:null,partial:true}}
 }
